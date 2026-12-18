@@ -33,6 +33,7 @@ public sealed class BoardState
 
     public List<Stroke> CommittedStrokes { get; } = new();
     public Dictionary<uint, Stroke> LiveRemoteStrokes { get; } = new();
+    public Dictionary<uint, Stroke> PendingLocalStrokes { get; } = new();
     public Stroke? LocalActiveStroke { get; set; }
 
     public Stack<uint> UndoStack { get; } = new();
@@ -73,6 +74,7 @@ public sealed class BoardState
         CommittedStrokes.Clear();
         CommittedStrokes.AddRange(dto.Strokes.OrderBy(s => s.Sequence));
         LiveRemoteStrokes.Clear();
+        PendingLocalStrokes.Clear();
         RemoteCursors.Clear();
         UndoStack.Clear();
         RedoStack.Clear();
@@ -151,6 +153,7 @@ public sealed class BoardState
     public (bool AppendedAtEnd, bool NeedsRebuild) ApplyStrokeCommitted(Stroke committed)
     {
         LiveRemoteStrokes.Remove(committed.StrokeId);
+        PendingLocalStrokes.Remove(committed.StrokeId);
 
         int existingIdx = CommittedStrokes.FindIndex(s => s.StrokeId == committed.StrokeId);
         if (existingIdx >= 0)
@@ -191,6 +194,7 @@ public sealed class BoardState
     {
         CommittedStrokes.Clear();
         LiveRemoteStrokes.Clear();
+        PendingLocalStrokes.Clear();
         UndoStack.Clear();
         RedoStack.Clear();
     }

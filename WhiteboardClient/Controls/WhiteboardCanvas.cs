@@ -12,13 +12,21 @@ namespace WhiteboardClient.Controls;
 
 /// <summary>
 /// Bảng vẽ tương tác GDI+ sử dụng hệ tọa độ logic 1920x1080, đệm kép (DoubleBuffered),
-/// Bitmap đệm nét đã chốt, vẽ lại theo vùng thay đổi và hiển thị con trỏ cộng tác thời gian thực.
+/// Bitmap đệm 1920x1080 kết hợp bộ đệm hiển thị theo kích thước viewport (_displayBitmap)
+/// và vẽ lại theo vùng bẩn (dirty-region) để đạt tốc độ khung hình mượt mà.
 /// </summary>
 public sealed class WhiteboardCanvas : Panel
 {
     private readonly Bitmap _committedBitmap;
     private readonly Graphics _committedGraphics;
+    private readonly Font _cursorFont = new("Segoe UI", 8.5f, FontStyle.Bold);
+
+    private Bitmap? _displayBitmap;
+    private Graphics? _displayGraphics;
     private RectangleF _viewportRect;
+    private Rectangle _viewportIntRect;
+    private Rectangle _lastHoverScreenRect;
+    private Rectangle _lastShapeScreenRect;
 
     private BoardState? _boardState;
     private Stroke? _activeLocalStroke;
@@ -87,13 +95,17 @@ public sealed class WhiteboardCanvas : Panel
                     DrawStroke(_committedGraphics, stroke);
             }
         }
+        SyncDisplayBitmap();
         Invalidate();
     }
 
     public void AppendCommittedStroke(Stroke stroke)
     {
         if (!stroke.IsDeleted)
+        {
             DrawStroke(_committedGraphics, stroke);
+            DrawStrokeOnDisplayBitmap(stroke);
+        }
         InvalidateStrokeRegion(stroke);
     }
 
@@ -105,19 +117,30 @@ public sealed class WhiteboardCanvas : Panel
             return;
         }
 
-        int minX = int.MaxValue, minY = int.MaxValue;
-        int maxX = int.MinValue, maxY = int.MinValue;
-        foreach (var p in stroke.Points)
+        Rectangle screenRect = ComputeBoundsScreenRect(stroke.Points, 0, stroke.Points.Count, stroke.Width);
+        Invalidate(screenRect);
+    }
+
+    public void InvalidateCursorRegion(short oldX, short oldY, bool hadOld, short newX, short newY, bool hasNew)
+    {
+        if (_viewportRect.Width <= 0) return;
+
+        float sx = _viewportRect.Width / ProtocolConstants.CanvasWidth;
+        float sy = _viewportRect.Height / ProtocolConstants.CanvasHeight;
+
+        if (hadOld)
         {
-            if (p.X < minX) minX = p.X;
-            if (p.Y < minY) minY = p.Y;
-            if (p.X > maxX) maxX = p.X;
-            if (p.Y > maxY) maxY = p.Y;
+            int ox = (int)Math.Floor(_viewportRect.X + oldX * sx) - 10;
+            int oy = (int)Math.Floor(_viewportRect.Y + oldY * sy) - 10;
+            Invalidate(new Rectangle(ox, oy, 200, 50));
         }
 
-        int pad = Math.Max(20, stroke.Width + 16);
-        Rectangle screenRect = LogicalToScreenRect(minX - pad, minY - pad, (maxX - minX) + pad * 2, (maxY - minY) + pad * 2);
-        Invalidate(screenRect);
+        if (hasNew)
+        {
+            int nx = (int)Math.Floor(_viewportRect.X + newX * sx) - 10;
+            int ny = (int)Math.Floor(_viewportRect.Y + newY * sy) - 10;
+            Invalidate(new Rectangle(nx, ny, 200, 50));
+        }
     }
 
     public void ExportToPng(string filePath)
@@ -146,9 +169,46 @@ public sealed class WhiteboardCanvas : Panel
             drawW = drawH * targetAspect;
         }
 
-        float x = (Width - drawW) / 2f;
-        float y = (Height - drawH) / 2f;
-        _viewportRect = new RectangleF(x, y, drawW, drawH);
+        int intW = Math.Max(1, (int)Math.Round(drawW));
+        int intH = Math.Max(1, (int)Math.Round(drawH));
+        int intX = Math.Max(0, (Width - intW) / 2);
+        int intY = Math.Max(0, (Height - intH) / 2);
+
+        _viewportIntRect = new Rectangle(intX, intY, intW, intH);
+        _viewportRect = _viewportIntRect;
+
+        if (_displayBitmap == null || _displayBitmap.Width != intW || _displayBitmap.Height != intH)
+        {
+            _displayGraphics?.Dispose();
+            _displayBitmap?.Dispose();
+
+            _displayBitmap = new Bitmap(intW, intH, PixelFormat.Format32bppPArgb);
+            _displayGraphics = Graphics.FromImage(_displayBitmap);
+            _displayGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+            _displayGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            SyncDisplayBitmap();
+        }
+    }
+
+    private void SyncDisplayBitmap()
+    {
+        if (_displayGraphics == null || _displayBitmap == null) return;
+        _displayGraphics.ResetTransform();
+        _displayGraphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        _displayGraphics.DrawImage(_committedBitmap, new Rectangle(0, 0, _displayBitmap.Width, _displayBitmap.Height));
+    }
+
+    private void DrawStrokeOnDisplayBitmap(Stroke stroke)
+    {
+        if (_displayGraphics == null || _displayBitmap == null) return;
+
+        float scaleX = (float)_displayBitmap.Width / ProtocolConstants.CanvasWidth;
+        float scaleY = (float)_displayBitmap.Height / ProtocolConstants.CanvasHeight;
+        using var matrix = new Matrix();
+        matrix.Scale(scaleX, scaleY);
+        _displayGraphics.Transform = matrix;
+        DrawStroke(_displayGraphics, stroke);
+        _displayGraphics.ResetTransform();
     }
 
     private StrokePoint ScreenToLogical(Point p)
@@ -169,6 +229,45 @@ public sealed class WhiteboardCanvas : Panel
         int w = (int)Math.Ceiling(lw * sx) + 4;
         int h = (int)Math.Ceiling(lh * sy) + 4;
         return new Rectangle(x, y, Math.Max(1, w), Math.Max(1, h));
+    }
+
+    private Rectangle ComputeBoundsScreenRect(IReadOnlyList<StrokePoint> pts, int startIndex, int count, byte strokeWidth)
+    {
+        int minX = int.MaxValue, minY = int.MaxValue;
+        int maxX = int.MinValue, maxY = int.MinValue;
+        int end = Math.Min(pts.Count, startIndex + count);
+        for (int i = Math.Max(0, startIndex); i < end; i++)
+        {
+            var p = pts[i];
+            if (p.X < minX) minX = p.X;
+            if (p.Y < minY) minY = p.Y;
+            if (p.X > maxX) maxX = p.X;
+            if (p.Y > maxY) maxY = p.Y;
+        }
+
+        int pad = Math.Max(20, strokeWidth + 16);
+        return LogicalToScreenRect(minX - pad, minY - pad, (maxX - minX) + pad * 2, (maxY - minY) + pad * 2);
+    }
+
+    private void InvalidateHoverRing(StrokePoint? logicalPt)
+    {
+        if (!_lastHoverScreenRect.IsEmpty)
+            Invalidate(_lastHoverScreenRect);
+
+        if (logicalPt is not { } pt || _viewportRect.Width <= 0 ||
+            ActiveTool is not (ToolType.Pen or ToolType.Eraser))
+        {
+            _lastHoverScreenRect = Rectangle.Empty;
+            return;
+        }
+
+        float scaleX = _viewportRect.Width / ProtocolConstants.CanvasWidth;
+        float sx = _viewportRect.X + pt.X * scaleX;
+        float sy = _viewportRect.Y + pt.Y * (_viewportRect.Height / ProtocolConstants.CanvasHeight);
+        int r = (int)Math.Ceiling(Math.Max(4f, (ActiveWidth * scaleX) / 2f)) + 5;
+        var nextRect = new Rectangle((int)Math.Floor(sx) - r, (int)Math.Floor(sy) - r, r * 2 + 2, r * 2 + 2);
+        _lastHoverScreenRect = nextRect;
+        Invalidate(nextRect);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -197,8 +296,9 @@ public sealed class WhiteboardCanvas : Panel
         };
 
         _boardState.LocalActiveStroke = _activeLocalStroke;
+        _lastShapeScreenRect = ComputeBoundsScreenRect(_activeLocalStroke.Points, 0, 1, _activeLocalStroke.Width);
         StrokeStarted?.Invoke(_activeLocalStroke);
-        InvalidateStrokeRegion(_activeLocalStroke);
+        Invalidate(_lastShapeScreenRect);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -210,7 +310,7 @@ public sealed class WhiteboardCanvas : Panel
 
         if (!_isDrawing || _activeLocalStroke == null)
         {
-            Invalidate();
+            InvalidateHoverRing(pt);
             return;
         }
 
@@ -222,7 +322,11 @@ public sealed class WhiteboardCanvas : Panel
                 _activeLocalStroke.Points[1] = pt;
 
             StrokePointAdded?.Invoke(_activeLocalStroke, pt);
-            Invalidate();
+            if (!_lastShapeScreenRect.IsEmpty)
+                Invalidate(_lastShapeScreenRect);
+            Rectangle curRect = ComputeBoundsScreenRect(_activeLocalStroke.Points, 0, _activeLocalStroke.Points.Count, _activeLocalStroke.Width);
+            _lastShapeScreenRect = curRect;
+            Invalidate(curRect);
             return;
         }
 
@@ -230,11 +334,18 @@ public sealed class WhiteboardCanvas : Panel
         int dx = pt.X - prev.X;
         int dy = pt.Y - prev.Y;
         if (dx * dx + dy * dy < ProtocolConstants.MinPointDistanceSq)
+        {
+            InvalidateHoverRing(pt);
             return;
+        }
 
         _activeLocalStroke.Points.Add(pt);
         StrokePointAdded?.Invoke(_activeLocalStroke, pt);
-        InvalidateStrokeRegion(_activeLocalStroke);
+
+        int count = _activeLocalStroke.Points.Count;
+        int segStart = Math.Max(0, count - 4);
+        Invalidate(ComputeBoundsScreenRect(_activeLocalStroke.Points, segStart, count - segStart, _activeLocalStroke.Width));
+        InvalidateHoverRing(pt);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -247,12 +358,15 @@ public sealed class WhiteboardCanvas : Panel
         Stroke completed = _activeLocalStroke;
         _activeLocalStroke = null;
         _boardState.LocalActiveStroke = null;
+        _lastShapeScreenRect = Rectangle.Empty;
 
         if (completed.Tool is ToolType.Pen or ToolType.Eraser && completed.Points.Count > 6)
             completed.Points = CoordinateCodec.SimplifyRdp(completed.Points, 0.9);
 
+        // Giữ nét ở tầng tạm cho tới khi Server trả STROKE_COMMITTED để không bị chớp tắt trên mạng có độ trễ
+        _boardState.PendingLocalStrokes[completed.StrokeId] = completed;
         StrokeCompleted?.Invoke(completed);
-        Invalidate();
+        InvalidateStrokeRegion(completed);
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -260,7 +374,7 @@ public sealed class WhiteboardCanvas : Panel
         base.OnMouseLeave(e);
         _hoverLogicalPoint = null;
         CursorMoved?.Invoke(0, 0, false);
-        Invalidate();
+        InvalidateHoverRing(null);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -272,7 +386,7 @@ public sealed class WhiteboardCanvas : Panel
         {
             ActiveWidth = (byte)next;
             BrushWidthChanged?.Invoke(ActiveWidth);
-            Invalidate();
+            InvalidateHoverRing(_hoverLogicalPoint);
         }
     }
 
@@ -283,59 +397,81 @@ public sealed class WhiteboardCanvas : Panel
 
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
-        // Lưới chấm mờ hiện đại trên nền ngoài tờ giấy (giống Figma/Excalidraw)
-        using (var dotBrush = new SolidBrush(Color.FromArgb(203, 213, 225)))
+        // Chỉ vẽ lưới chấm và đổ bóng khi vùng bẩn chạm ra ngoài tờ giấy
+        if (!_viewportIntRect.Contains(e.ClipRectangle))
         {
-            const int step = 24;
-            int startX = (e.ClipRectangle.Left / step) * step;
-            int startY = (e.ClipRectangle.Top / step) * step;
-            for (int gx = startX; gx <= e.ClipRectangle.Right; gx += step)
+            using (var dotBrush = new SolidBrush(Color.FromArgb(203, 213, 225)))
             {
-                for (int gy = startY; gy <= e.ClipRectangle.Bottom; gy += step)
+                const int step = 24;
+                int startX = (e.ClipRectangle.Left / step) * step;
+                int startY = (e.ClipRectangle.Top / step) * step;
+                for (int gx = startX; gx <= e.ClipRectangle.Right; gx += step)
                 {
-                    if (!_viewportRect.Contains(gx, gy))
-                        g.FillRectangle(dotBrush, gx, gy, 2, 2);
+                    for (int gy = startY; gy <= e.ClipRectangle.Bottom; gy += step)
+                    {
+                        if (!_viewportIntRect.Contains(gx, gy))
+                            g.FillRectangle(dotBrush, gx, gy, 2, 2);
+                    }
                 }
+            }
+
+            using (var shadowFar = new SolidBrush(Color.FromArgb(14, 15, 23, 42)))
+                g.FillRectangle(shadowFar, _viewportIntRect.X + 4, _viewportIntRect.Y + 8, _viewportIntRect.Width, _viewportIntRect.Height);
+            using (var shadowNear = new SolidBrush(Color.FromArgb(24, 15, 23, 42)))
+                g.FillRectangle(shadowNear, _viewportIntRect.X + 2, _viewportIntRect.Y + 3, _viewportIntRect.Width, _viewportIntRect.Height);
+        }
+
+        // Blit 1:1 đúng phần vùng bẩn của _displayBitmap (không phải scale lại toàn ảnh 1920x1080)
+        if (_displayBitmap != null)
+        {
+            Rectangle dest = Rectangle.Intersect(e.ClipRectangle, _viewportIntRect);
+            if (!dest.IsEmpty)
+            {
+                Rectangle src = new(
+                    dest.X - _viewportIntRect.X,
+                    dest.Y - _viewportIntRect.Y,
+                    dest.Width,
+                    dest.Height);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(_displayBitmap, dest, src, GraphicsUnit.Pixel);
             }
         }
 
-        // Đổ bóng mềm 2 lớp cho tờ giấy bảng trắng
-        using (var shadowFar = new SolidBrush(Color.FromArgb(14, 15, 23, 42)))
-            g.FillRectangle(shadowFar, _viewportRect.X + 4, _viewportRect.Y + 8, _viewportRect.Width, _viewportRect.Height);
-        using (var shadowNear = new SolidBrush(Color.FromArgb(24, 15, 23, 42)))
-            g.FillRectangle(shadowNear, _viewportRect.X + 2, _viewportRect.Y + 3, _viewportRect.Width, _viewportRect.Height);
-
-        // Vẽ Bitmap đệm các nét đã chốt
-        g.DrawImage(_committedBitmap, _viewportRect);
-
-        // Vẽ viền tờ giấy
-        using (var borderPen = new Pen(ModernTheme.BorderStrong, 1f))
+        if (!_viewportIntRect.Contains(e.ClipRectangle))
         {
-            g.DrawRectangle(borderPen, _viewportRect.X, _viewportRect.Y, _viewportRect.Width, _viewportRect.Height);
+            using var borderPen = new Pen(ModernTheme.BorderStrong, 1f);
+            g.DrawRectangle(borderPen, _viewportIntRect.X, _viewportIntRect.Y, _viewportIntRect.Width, _viewportIntRect.Height);
         }
 
         if (_boardState == null) return;
 
-        // Vẽ các nét đang vẽ dở (của người khác và của chính mình) trong hệ tọa độ logic
-        GraphicsState saved = g.Save();
-        g.SetClip(_viewportRect);
         float scaleX = _viewportRect.Width / ProtocolConstants.CanvasWidth;
         float scaleY = _viewportRect.Height / ProtocolConstants.CanvasHeight;
-        using (var matrix = new Matrix())
+
+        if (_boardState.LiveRemoteStrokes.Count > 0 ||
+            _boardState.PendingLocalStrokes.Count > 0 ||
+            _boardState.LocalActiveStroke != null)
         {
-            matrix.Translate(_viewportRect.X, _viewportRect.Y);
-            matrix.Scale(scaleX, scaleY);
-            g.Transform = matrix;
+            GraphicsState saved = g.Save();
+            g.SetClip(_viewportIntRect);
+            using (var matrix = new Matrix())
+            {
+                matrix.Translate(_viewportRect.X, _viewportRect.Y);
+                matrix.Scale(scaleX, scaleY);
+                g.Transform = matrix;
 
-            foreach (var live in _boardState.LiveRemoteStrokes.Values)
-                DrawStroke(g, live);
+                foreach (var live in _boardState.LiveRemoteStrokes.Values)
+                    DrawStroke(g, live);
 
-            if (_boardState.LocalActiveStroke != null)
-                DrawStroke(g, _boardState.LocalActiveStroke);
+                foreach (var pending in _boardState.PendingLocalStrokes.Values)
+                    DrawStroke(g, pending);
+
+                if (_boardState.LocalActiveStroke != null)
+                    DrawStroke(g, _boardState.LocalActiveStroke);
+            }
+            g.Restore(saved);
         }
-        g.Restore(saved);
 
         // Vẽ con trỏ & nhãn tên của các thành viên khác
         foreach (var cursor in _boardState.RemoteCursors.Values)
@@ -372,14 +508,13 @@ public sealed class WhiteboardCanvas : Panel
         if (string.IsNullOrWhiteSpace(cursor.DisplayName))
             return;
 
-        using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-        SizeF textSize = g.MeasureString(cursor.DisplayName, font);
+        SizeF textSize = g.MeasureString(cursor.DisplayName, _cursorFont);
         RectangleF pill = new(sx + 8, sy + 8, textSize.Width + 10, textSize.Height + 4);
 
         using var path = CreateRoundedRect(pill, 6f);
         g.FillPath(dotBrush, path);
         using var textBrush = new SolidBrush(Color.White);
-        g.DrawString(cursor.DisplayName, font, textBrush, pill.X + 5, pill.Y + 2);
+        g.DrawString(cursor.DisplayName, _cursorFont, textBrush, pill.X + 5, pill.Y + 2);
     }
 
     private static GraphicsPath CreateRoundedRect(RectangleF rect, float radius)
@@ -481,8 +616,11 @@ public sealed class WhiteboardCanvas : Panel
     {
         if (disposing)
         {
+            _displayGraphics?.Dispose();
+            _displayBitmap?.Dispose();
             _committedGraphics.Dispose();
             _committedBitmap.Dispose();
+            _cursorFont.Dispose();
         }
         base.Dispose(disposing);
     }

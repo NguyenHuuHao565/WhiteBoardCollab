@@ -576,8 +576,11 @@ public sealed class MainForm : Form
                     break;
 
                 case CursorEvent ce:
+                    bool hadOld = _boardState.RemoteCursors.TryGetValue(ce.SenderClientId, out var oldCur) && oldCur.IsVisible;
+                    short oldX = hadOld && oldCur != null ? oldCur.X : (short)0;
+                    short oldY = hadOld && oldCur != null ? oldCur.Y : (short)0;
                     _boardState.ApplyRemoteCursor(ce.SenderClientId, ce.Payload);
-                    needRepaint = true;
+                    _canvas.InvalidateCursorRegion(oldX, oldY, hadOld, ce.Payload.X, ce.Payload.Y, ce.Payload.IsVisible);
                     break;
 
                 case SetPermissionEvent spe:
@@ -608,6 +611,11 @@ public sealed class MainForm : Form
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         Close();
                         return;
+                    }
+                    if (ee.Code == ErrorCode.NoPermission && _boardState.PendingLocalStrokes.Count > 0)
+                    {
+                        _boardState.PendingLocalStrokes.Clear();
+                        _canvas.Invalidate();
                     }
                     MessageBox.Show(this, ee.Message, "Thông báo máy chủ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     break;
