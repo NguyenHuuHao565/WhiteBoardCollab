@@ -127,7 +127,8 @@ Bảng 3.1 tóm tắt trách nhiệm các lớp chính trong `WhiteboardServer`.
 | `ClientSession` | Đại diện một phiên client; sở hữu `Channel<ReadOnlyMemory<byte>>` có giới hạn (`4096` phần tử) kèm tác vụ gửi nền riêng (`RunSendLoopAsync`) và khóa `_enqueueLock` giúp các mảnh của một gói lớn không bị xen kẽ khi nhiều luồng broadcast cùng lúc. Tích hợp bộ giới hạn tần suất (`200` gói UDP/giây, `50` gói chốt TCP/giây). |
 | `Room` & `RoomManager` | `RoomManager` quản lý các phòng theo mã 6 ký tự (bỏ `O, 0, I, 1`). Mỗi `Room` dùng `ConcurrentDictionary<ushort, ClientSession>` cho thành viên và `System.Threading.Lock` (.NET 9) bảo vệ danh sách `Stroke`, cấp `Sequence` tăng dần duy nhất. Nếu chủ phòng thoát, quyền chủ phòng tự động chuyển cho thành viên phù hợp tiếp theo hoặc đóng phòng khi trống. |
 | `MessageDispatcher` | Xử lý 16 loại thông điệp TCP và **kiểm tra quyền trực tiếp tại máy chủ**: chỉ giáo viên được `CREATE_ROOM`, chỉ `HostId` được `CLEAR_BOARD`, `LOAD_BOARD`, `SET_PERMISSION`, `KICK`; chỉ người có `CanDraw == true` mới được `STROKE_COMMIT`, `UNDO`, `REDO`; chỉ `OwnerId == ClientId` mới được hoàn tác/làm lại nét của mình. |
-| `UdpPacketHandler` & `Broadcaster` | Xác thực mỗi datagram UDP bằng cặp `(ClientId, SessionToken)` và kiểm tra `PayloadLength <= 1200` byte; loại bỏ gói đến trễ/trùng bằng `SequenceHelper.IsNewer` (RFC 1982); chuyển tiếp gói `POINTS_LIVE` (khi `CanDraw == true`) và `CURSOR` tới các thành viên còn lại trong phòng. |
+| `UdpPacketHandler` & `Broadcaster` | Xác thực mỗi datagram UDP bằng cặp `(ClientId, SessionToken)` và kiểm tra `PayloadLength <= 1200` byte; loại bỏ gói đến trễ/trùng bằng `SequenceHelper.IsNewer` (RFC 1982); chuyển tiếp gói `POINTS_LIVE` (khi `CanDraw == true`) và `CURSOR` tới các thành viên còn lại trong phòng. Hỗ trợ lệnh `chaos <loss%> <delayMs>` giả lập mất gói và độ trễ UDP để kiểm chứng khả năng tự phục hồi của kênh TCP. |
+| `LanDiscoveryResponder` | Lắng nghe gói UDP Broadcast (`WB_DISCOVER_V1`) trên cổng `5002` và phản hồi thông tin máy chủ (`TCP/UDP port`, tên máy, số phòng, số kết nối) phục vụ nút **Quét LAN** trên Client. |
 
 Cơ chế kiểm tra tuần tự gói UDP và đối chiếu quyền tại máy chủ giúp hệ thống an toàn ngay cả khi client bị can thiệp giao diện (không phụ thuộc vào việc ẩn nút ở phía Client).
 
@@ -140,8 +141,9 @@ Cơ chế kiểm tra tuần tự gói UDP và đối chiếu quyền tại máy 
    * Duy trì một `Bitmap` đệm (`1920 × 1080`, `Format32bppPArgb`) lưu toàn bộ nét đã chốt. Khi có nét mới chốt đúng thứ tự (`STROKE_COMMITTED`), canvas vẽ bổ sung trực tiếp nét đó lên `Bitmap` đệm và chỉ gọi `Invalidate(Rectangle)` cho vùng hình chữ nhật bao quanh nét thay đổi.
    * Khi có thao tác thay đổi lịch sử (`ROOM_STATE`, `UNDO`, `REDO`, `CLEAR_BOARD`), `Bitmap` đệm được dựng lại sạch sẽ theo thứ tự `Sequence`.
    * Trong `OnPaint`, hệ thống bật `DoubleBuffered`, `SmoothingMode.AntiAlias`, vẽ `Bitmap` đệm co giãn theo tỷ lệ `16:9` của cửa sổ, áp dụng phép biến đổi `Matrix` để vẽ các nét đang vẽ dở (`LiveRemoteStrokes`, `LocalActiveStroke`) với đầu nét tròn (`LineCap.Round`, `LineJoin.Round`, `DrawCurve`) và cuối cùng vẽ con trỏ kèm nhãn tên của các thành viên.
-3. **Tự động kết nối lại (`Auto-Reconnect`):**
+3. **Tự động kết nối lại (`Auto-Reconnect`) và Giám sát mạng trực tiếp:**
    * Khi kết nối TCP bị gián đoạn ngoài ý muốn (`DisconnectedEvent`), `MainForm` giữ nguyên phiên làm việc, hiển thị trạng thái `● Đang kết nối lại (k/5)...` và gọi `NetworkClient.ReconnectAndRejoinAsync` tối đa 5 lần (mỗi lần cách nhau 2 giây). Nếu thành công, client nhận lại toàn bộ `ROOM_STATE` nén Deflate và khôi phục bảng vẽ mà người dùng không cần đăng nhập lại.
+   * Ngoài ra, nút **Mạng** trên thanh công cụ mở cửa sổ `NetworkStatsForm` cập nhật mỗi 250 ms số gói TCP/UDP gửi/nhận, số gói UDP bị loại theo RFC 1982 và tỷ lệ tiết kiệm băng thông trực tiếp so với JSON; nút **Quét LAN** trên `ConnectForm` (`LanDiscoveryClient`) gửi UDP Broadcast tới `255.255.255.255:5002` giúp tự động phát hiện máy chủ trong mạng cục bộ.
 
 ---
 

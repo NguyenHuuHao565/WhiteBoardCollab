@@ -16,6 +16,7 @@ public sealed class ServerMetrics : IDisposable
     private long _packetsIn;
     private long _packetsOut;
     private long _strokesCommitted;
+    private long _udpDroppedByChaos;
 
     private long _prevBytesIn;
     private long _prevBytesOut;
@@ -38,6 +39,7 @@ public sealed class ServerMetrics : IDisposable
     public long PacketsIn => Interlocked.Read(ref _packetsIn);
     public long PacketsOut => Interlocked.Read(ref _packetsOut);
     public long StrokesCommitted => Interlocked.Read(ref _strokesCommitted);
+    public long UdpDroppedByChaos => Interlocked.Read(ref _udpDroppedByChaos);
 
     public void OnClientConnected()
     {
@@ -72,6 +74,8 @@ public sealed class ServerMetrics : IDisposable
     }
 
     public void RecordStrokeCommitted() => Interlocked.Increment(ref _strokesCommitted);
+
+    public void RecordUdpChaosDrop() => Interlocked.Increment(ref _udpDroppedByChaos);
 
     public (double InKBps, double OutKBps) SampleThroughputKBps()
     {

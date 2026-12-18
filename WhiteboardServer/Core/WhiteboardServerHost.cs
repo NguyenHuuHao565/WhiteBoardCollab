@@ -41,6 +41,8 @@ public sealed class WhiteboardServerHost : IAsyncDisposable
     private Task? _tcpAcceptTask;
     private Task? _udpTask;
     private Task? _heartbeatTask;
+    private Task? _discoveryTask;
+    private readonly LanDiscoveryResponder _discoveryResponder;
 
     public WhiteboardServerHost(
         int tcpPort = ProtocolConstants.DefaultTcpPort,
@@ -65,6 +67,7 @@ public sealed class WhiteboardServerHost : IAsyncDisposable
         Dispatcher = new MessageDispatcher(RoomManager, Broadcaster, Metrics, _sessions, (ushort)udpPort);
         TcpSessionHandler = new TcpSessionHandler(Dispatcher, Metrics, OnSessionDisconnected);
         UdpPacketHandler = new UdpPacketHandler(_udpServer, _sessions, Broadcaster, Metrics);
+        _discoveryResponder = new LanDiscoveryResponder(tcpPort, udpPort, RoomManager, Metrics);
     }
 
     public int TcpPort { get; }
@@ -82,7 +85,8 @@ public sealed class WhiteboardServerHost : IAsyncDisposable
         _tcpAcceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
         _udpTask = Task.Run(() => UdpPacketHandler.RunAsync(_cts.Token));
         _heartbeatTask = Task.Run(() => HeartbeatLoopAsync(_cts.Token));
-        Metrics.Log($"WhiteboardServer đã khởi động trên TCP:{TcpPort}, UDP:{UdpPort}.");
+        _discoveryTask = Task.Run(() => _discoveryResponder.RunAsync(_cts.Token));
+        Metrics.Log($"WhiteboardServer đã khởi động trên TCP:{TcpPort}, UDP:{UdpPort}, Discovery UDP:{ProtocolConstants.DefaultDiscoveryPort}.");
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -174,6 +178,7 @@ public sealed class WhiteboardServerHost : IAsyncDisposable
         _cts.Cancel();
         try { _tcpListener.Stop(); } catch { }
         try { _udpServer.Close(); } catch { }
+        _discoveryResponder.Dispose();
 
         foreach (var session in _sessions.Values)
             session.RequestClose();
@@ -182,6 +187,7 @@ public sealed class WhiteboardServerHost : IAsyncDisposable
         if (_tcpAcceptTask != null) tasks.Add(_tcpAcceptTask);
         if (_udpTask != null) tasks.Add(_udpTask);
         if (_heartbeatTask != null) tasks.Add(_heartbeatTask);
+        if (_discoveryTask != null) tasks.Add(_discoveryTask);
 
         try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { }
         Metrics.Log("WhiteboardServer đã dừng.");

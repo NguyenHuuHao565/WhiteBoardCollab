@@ -66,7 +66,9 @@ public enum UiIcon
     Logout,
     Palette,
     Shield,
-    Kick
+    Kick,
+    Network,
+    Search
 }
 
 /// <summary>
@@ -259,6 +261,23 @@ public static class ModernIconDrawer
                 g.DrawArc(pen, x + w * 0.14f, y + h * 0.54f, w * 0.58f, h * 0.40f, 180, 180);
                 g.DrawLine(pen, x + w * 0.72f, y + h * 0.36f, x + w * 0.90f, y + h * 0.54f);
                 g.DrawLine(pen, x + w * 0.90f, y + h * 0.36f, x + w * 0.72f, y + h * 0.54f);
+                break;
+
+            case UiIcon.Network:
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(x + w * 0.10f, y + h * 0.56f),
+                    new PointF(x + w * 0.28f, y + h * 0.56f),
+                    new PointF(x + w * 0.40f, y + h * 0.20f),
+                    new PointF(x + w * 0.56f, y + h * 0.80f),
+                    new PointF(x + w * 0.70f, y + h * 0.42f),
+                    new PointF(x + w * 0.90f, y + h * 0.42f)
+                });
+                break;
+
+            case UiIcon.Search:
+                g.DrawEllipse(pen, x + w * 0.14f, y + h * 0.14f, w * 0.52f, h * 0.52f);
+                g.DrawLine(pen, x + w * 0.58f, y + h * 0.58f, x + w * 0.86f, y + h * 0.86f);
                 break;
         }
     }

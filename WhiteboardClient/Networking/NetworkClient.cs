@@ -1,12 +1,25 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using WhiteboardShared.Compression;
 using WhiteboardShared.Constants;
 using WhiteboardShared.Enums;
 using WhiteboardShared.Models;
 using WhiteboardShared.Protocol;
 
 namespace WhiteboardClient.Networking;
+
+public readonly record struct NetworkStatsSnapshot(
+    long TcpPacketsSent,
+    long TcpPacketsReceived,
+    long UdpPacketsSent,
+    long UdpPacketsReceived,
+    long UdpDroppedOutOfOrder,
+    long BytesSentTotal,
+    long BytesRecvTotal,
+    long EstimatedJsonCoordBytes,
+    long ActualCompressedCoordBytes,
+    int CurrentRttMs);
 
 /// <summary>
 /// Quản lý đồng thời hai kênh TCP (lệnh & chốt nét) và UDP (điểm vẽ tức thời & con trỏ) phía Client.
@@ -25,6 +38,13 @@ public sealed class NetworkClient : IAsyncDisposable
     private int _udpSendSeq;
     private long _bytesSentTotal;
     private long _bytesRecvTotal;
+    private long _tcpPacketsSent;
+    private long _tcpPacketsRecv;
+    private long _udpPacketsSent;
+    private long _udpPacketsRecv;
+    private long _udpDroppedOutOfOrder;
+    private long _estimatedJsonCoordBytes;
+    private long _actualCompressedCoordBytes;
     private long _prevBytesSent;
     private long _prevBytesRecv;
     private long _prevSampleTick = Stopwatch.GetTimestamp();
@@ -165,6 +185,7 @@ public sealed class NetworkClient : IAsyncDisposable
 
                 var (header, payload) = packet.Value;
                 Interlocked.Add(ref _bytesRecvTotal, ProtocolConstants.HeaderSize + payload.Length);
+                Interlocked.Increment(ref _tcpPacketsRecv);
 
                 if (reassembler.TryProcess(header, payload, out var fullHeader, out var fullPayload))
                 {
@@ -208,7 +229,9 @@ public sealed class NetworkClient : IAsyncDisposable
                 break;
 
             case MessageType.StrokeCommitted:
-                Events.Enqueue(new StrokeCommittedEvent(PacketSerializer.DeserializeStroke(payload)));
+                var committed = PacketSerializer.DeserializeStroke(payload);
+                RecordCoordCompressionSample(committed.Points);
+                Events.Enqueue(new StrokeCommittedEvent(committed));
                 break;
 
             case MessageType.Undo:
@@ -269,6 +292,7 @@ public sealed class NetworkClient : IAsyncDisposable
 
             byte[] buf = result.Buffer;
             Interlocked.Add(ref _bytesRecvTotal, buf.Length);
+            Interlocked.Increment(ref _udpPacketsRecv);
 
             if (buf.Length < ProtocolConstants.HeaderSize)
                 continue;
@@ -291,6 +315,7 @@ public sealed class NetworkClient : IAsyncDisposable
                 if (_lastRemoteUdpSeq.TryGetValue(header.ClientId, out ushort prevSeq) &&
                     !SequenceHelper.IsNewer(header.Sequence, prevSeq))
                 {
+                    Interlocked.Increment(ref _udpDroppedOutOfOrder);
                     continue;
                 }
                 _lastRemoteUdpSeq[header.ClientId] = header.Sequence;
@@ -302,6 +327,7 @@ public sealed class NetworkClient : IAsyncDisposable
                 if (header.Type == MessageType.PointsLive)
                 {
                     var pl = PacketSerializer.DeserializePointsLive(payload);
+                    RecordCoordCompressionSample(pl.Points);
                     Events.Enqueue(new PointsLiveEvent(header.ClientId, pl));
                 }
                 else if (header.Type == MessageType.Cursor)
@@ -326,7 +352,10 @@ public sealed class NetworkClient : IAsyncDisposable
         => SendTcpMessageAsync(MessageType.LeaveRoom, PacketFlags.None, Array.Empty<byte>());
 
     public Task SendStrokeCommitAsync(Stroke stroke)
-        => SendTcpFragmentedAsync(MessageType.StrokeCommit, PacketFlags.None, PacketSerializer.SerializeStroke(stroke));
+    {
+        RecordCoordCompressionSample(stroke.Points);
+        return SendTcpFragmentedAsync(MessageType.StrokeCommit, PacketFlags.None, PacketSerializer.SerializeStroke(stroke));
+    }
 
     public Task SendUndoAsync(uint strokeId)
         => SendTcpMessageAsync(MessageType.Undo, PacketFlags.None,
@@ -367,11 +396,33 @@ public sealed class NetworkClient : IAsyncDisposable
     {
         if (points.Count == 0) return Task.CompletedTask;
 
+        RecordCoordCompressionSample(points);
         ushort seq = NextUdpSeq();
         byte[] payload = PacketSerializer.SerializePointsLive(
             new PointsLivePayload(SessionToken, strokeId, startIndex, tool, color, width, points));
         byte[] datagram = PacketFraming.BuildPacket(MessageType.PointsLive, PacketFlags.None, ClientId, seq, payload);
         return SendUdpRawAsync(datagram);
+    }
+
+    public NetworkStatsSnapshot GetStatsSnapshot() => new(
+        Interlocked.Read(ref _tcpPacketsSent),
+        Interlocked.Read(ref _tcpPacketsRecv),
+        Interlocked.Read(ref _udpPacketsSent),
+        Interlocked.Read(ref _udpPacketsRecv),
+        Interlocked.Read(ref _udpDroppedOutOfOrder),
+        Interlocked.Read(ref _bytesSentTotal),
+        Interlocked.Read(ref _bytesRecvTotal),
+        Interlocked.Read(ref _estimatedJsonCoordBytes),
+        Interlocked.Read(ref _actualCompressedCoordBytes),
+        CurrentRttMs);
+
+    private void RecordCoordCompressionSample(IReadOnlyList<StrokePoint> points)
+    {
+        if (points.Count == 0) return;
+        long jsonEst = points.Count * 18L + 2L; // ~18 byte/điểm định dạng {"x":1234,"y":567}
+        int compressedLen = CoordinateCodec.EncodePoints(points).Length;
+        Interlocked.Add(ref _estimatedJsonCoordBytes, jsonEst);
+        Interlocked.Add(ref _actualCompressedCoordBytes, compressedLen);
     }
 
     public Task SendCursorUdpAsync(short x, short y, bool isVisible)
@@ -421,6 +472,7 @@ public sealed class NetworkClient : IAsyncDisposable
             if (_tcpStream == null || _disposed != 0) return;
             await _tcpStream.WriteAsync(packet, ct).ConfigureAwait(false);
             Interlocked.Add(ref _bytesSentTotal, packet.Length);
+            Interlocked.Increment(ref _tcpPacketsSent);
         }
         catch { }
         finally
@@ -436,6 +488,7 @@ public sealed class NetworkClient : IAsyncDisposable
         {
             int sent = await _udpClient.SendAsync(datagram, _serverUdpEndPoint).ConfigureAwait(false);
             Interlocked.Add(ref _bytesSentTotal, sent);
+            Interlocked.Increment(ref _udpPacketsSent);
         }
         catch { }
     }

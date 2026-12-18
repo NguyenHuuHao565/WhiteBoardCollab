@@ -13,6 +13,7 @@ namespace WhiteboardClient.Forms;
 public sealed class ConnectForm : Form
 {
     private readonly ModernTextBox _txtHost;
+    private readonly ModernButton _btnScanLan;
     private readonly NumericUpDown _numPort;
     private readonly ModernTextBox _txtName;
     private readonly ModernSegmentedToggle _roleToggle;
@@ -103,22 +104,33 @@ public sealed class ConnectForm : Form
         int left = 22;
         int y = 20;
 
-        // Hàng 1: IP & Port
+        // Hàng 1: IP, Quét LAN & Port
         card.Controls.Add(MakeFieldLabel("Địa chỉ máy chủ (IP)", left, y));
-        card.Controls.Add(MakeFieldLabel("Cổng TCP", 304, y));
+        card.Controls.Add(MakeFieldLabel("Cổng TCP", 310, y));
         y += 22;
 
         _txtHost = new ModernTextBox
         {
             Text = "127.0.0.1",
-            Placeholder = "Ví dụ: 127.0.0.1",
+            Placeholder = "127.0.0.1",
             Location = new Point(left, y),
-            Size = new Size(270, 38)
+            Size = new Size(180, 38)
         };
+        _btnScanLan = new ModernButton
+        {
+            Text = "Quét LAN",
+            Icon = UiIcon.Search,
+            Location = new Point(208, y),
+            Size = new Size(96, 38),
+            CornerRadius = 8,
+            Font = new Font("Segoe UI", 8.6f, FontStyle.Bold)
+        };
+        _btnScanLan.Click += OnScanLanClick;
+
         var portBox = new Panel
         {
-            Location = new Point(304, y),
-            Size = new Size(126, 38),
+            Location = new Point(310, y),
+            Size = new Size(120, 38),
             BackColor = ModernTheme.Surface,
             Padding = new Padding(10, 8, 8, 6)
         };
@@ -143,6 +155,7 @@ public sealed class ConnectForm : Form
         };
         portBox.Controls.Add(_numPort);
         card.Controls.Add(_txtHost);
+        card.Controls.Add(_btnScanLan);
         card.Controls.Add(portBox);
         y += 50;
 
@@ -229,6 +242,7 @@ public sealed class ConnectForm : Form
         card.Controls.Add(_btnConnect);
 
         _toolTip.SetToolTip(_txtHost, "Nhập IP máy chủ (127.0.0.1 nếu chạy cùng máy, hoặc IP LAN)");
+        _toolTip.SetToolTip(_btnScanLan, "Gửi UDP Broadcast cổng 5002 để tự động tìm máy chủ trong LAN");
         _toolTip.SetToolTip(_numPort, "Cổng TCP máy chủ (mặc định 5000)");
         _toolTip.SetToolTip(_txtName, "Tên hiển thị bên cạnh con trỏ và trong danh sách thành viên");
         _toolTip.SetToolTip(_roleToggle, "Chuyển đổi giữa Giáo viên tạo phòng mới và Học sinh nhập mã");
@@ -267,6 +281,53 @@ public sealed class ConnectForm : Form
             if (_txtRoomInput.Text == "Lớp học Lập trình mạng")
                 _txtRoomInput.Text = string.Empty;
         }
+    }
+
+    private async void OnScanLanClick(object? sender, EventArgs e)
+    {
+        _btnScanLan.Enabled = false;
+        ShowInfo("Đang quét máy chủ trong mạng LAN (UDP Broadcast :5002)...");
+        try
+        {
+            var servers = await LanDiscoveryClient.DiscoverAsync(900);
+            if (servers.Count == 0)
+            {
+                SetError("Không tìm thấy WhiteboardServer nào đang mở trong LAN.");
+                return;
+            }
+
+            if (servers.Count == 1)
+            {
+                ApplyDiscoveredServer(servers[0]);
+                return;
+            }
+
+            var menu = new ContextMenuStrip();
+            foreach (var srv in servers)
+            {
+                var captured = srv;
+                var item = new ToolStripMenuItem(captured.ToString());
+                item.Click += (_, _) => ApplyDiscoveredServer(captured);
+                menu.Items.Add(item);
+            }
+            menu.Show(_btnScanLan, new Point(0, _btnScanLan.Height));
+            ShowInfo($"Tìm thấy {servers.Count} máy chủ, hãy chọn máy chủ cần kết nối.");
+        }
+        catch (Exception ex)
+        {
+            SetError($"Lỗi quét LAN: {ex.Message}");
+        }
+        finally
+        {
+            _btnScanLan.Enabled = true;
+        }
+    }
+
+    private void ApplyDiscoveredServer(DiscoveredServer srv)
+    {
+        _txtHost.Text = srv.IpAddress;
+        _numPort.Value = Math.Clamp(srv.TcpPort, (int)_numPort.Minimum, (int)_numPort.Maximum);
+        ShowInfo($"Đã chọn máy chủ: {srv.MachineName} ({srv.IpAddress}:{srv.TcpPort})");
     }
 
     private async void OnConnectClick(object? sender, EventArgs e)
@@ -351,18 +412,24 @@ public sealed class ConnectForm : Form
     private void SetBusy(bool busy, string status)
     {
         _btnConnect.Enabled = !busy;
+        _btnScanLan.Enabled = !busy;
         _txtHost.ReadOnlyMode = busy;
         _numPort.Enabled = !busy;
         _txtName.ReadOnlyMode = busy;
         _roleToggle.Enabled = !busy;
         _txtRoomInput.ReadOnlyMode = busy;
 
-        _hasAlert = busy && !string.IsNullOrEmpty(status);
+        ShowInfo(busy ? status : string.Empty);
+    }
+
+    private void ShowInfo(string message)
+    {
+        _hasAlert = !string.IsNullOrEmpty(message);
         _isErrorAlert = false;
         _alertPanel.Visible = _hasAlert;
         _lblStatus.ForeColor = ModernTheme.Primary;
         _lblStatus.BackColor = ModernTheme.PrimarySoft;
-        _lblStatus.Text = status;
+        _lblStatus.Text = message;
         _alertPanel.Invalidate();
     }
 

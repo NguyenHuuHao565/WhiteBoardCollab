@@ -7,6 +7,9 @@ public static class ProtocolConstants
 {
     public const int DefaultTcpPort = 5000;
     public const int DefaultUdpPort = 5001;
+    public const int DefaultDiscoveryPort = 5002;
+    public const string DiscoveryRequestMagic = "WB_DISCOVER_V1";
+    public const string DiscoveryResponsePrefix = "WB_SERVER_V1|";
 
     public const int HeaderSize = 8;
     public const int MaxUdpDatagramSize = 1200;

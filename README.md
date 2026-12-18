@@ -57,7 +57,8 @@ dotnet test WhiteboardSolution.sln --no-build
 dotnet run --project WhiteboardServer/WhiteboardServer.csproj
 ```
 * Tùy chọn tham số: `--tcp <port> --udp <port> --daemon`
-* Lệnh tương tác trên Console máy chủ: `stats` (thống kê kết nối & băng thông), `rooms` (danh sách phòng), `quit` (dừng máy chủ).
+* Lệnh tương tác trên Console máy chủ: `stats` (thống kê kết nối & băng thông), `rooms` (danh sách phòng), `chaos <loss%> <delayMs>` / `chaos off` (giả lập rớt gói & trễ UDP), `quit` (dừng máy chủ).
+* Máy chủ tự động lắng nghe UDP Broadcast cổng `5002` để hỗ trợ nút **Quét LAN** từ Client.
 * Nhật ký hoạt động được ghi tự động vào `server.log`.
 
 ### Khởi động Ứng dụng Client (`WhiteboardClient`)
@@ -81,7 +82,7 @@ dotnet run --project WhiteboardBenchmark/WhiteboardBenchmark.csproj -- --offline
 ## 4. Tính năng chính & Phím tắt
 
 ### Chức năng theo vai trò
-* **Chung (Giáo viên & Học sinh):** Kết nối máy chủ, Bút, Tẩy, Đường thẳng, Hình chữ nhật, Ellipse, Bảng 12 màu + chọn màu tùy chỉnh, Cỡ nét 1–50 px, Hoàn tác/Làm lại nét của chính mình, Xem nét vẽ & con trỏ kèm tên thời gian thực, Danh sách thành viên, Xuất ảnh PNG (`1920 × 1080`), Tự động kết nối lại tối đa 5 lần khi đứt mạng tạm thời.
+* **Chung (Giáo viên & Học sinh):** Quét tìm máy chủ LAN bằng UDP Broadcast (cổng 5002), kết nối máy chủ, Bút, Tẩy, Đường thẳng, Hình chữ nhật, Ellipse, Bảng 12 màu + chọn màu tùy chỉnh, Cỡ nét 1–50 px, Hoàn tác/Làm lại nét của chính mình, Xem nét vẽ & con trỏ kèm tên thời gian thực, Danh sách thành viên, Cửa sổ **Mạng** giám sát gói tin TCP/UDP & % tiết kiệm băng thông trực tiếp, Xuất ảnh PNG (`1920 × 1080`), Tự động kết nối lại tối đa 5 lần khi đứt mạng tạm thời.
 * **Riêng Giáo viên:** Tạo phòng (mã 6 ký tự), Khóa/Mở quyền vẽ cả lớp, Cấp/Thu hồi quyền vẽ từng học sinh, Xóa toàn bộ bảng, Mời thành viên rời phòng (Kick), Lưu/Mở tệp bảng vẽ `.wbd`.
 * **Riêng Học sinh:** Tham gia phòng bằng mã, Giơ tay xin quyền vẽ (`✋`).
 

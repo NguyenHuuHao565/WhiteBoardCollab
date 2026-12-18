@@ -40,7 +40,9 @@ public sealed class MainForm : Form
     private readonly ModernButton _btnLoadWbd;
     private readonly ModernButton _btnRaiseHand;
     private readonly ModernButton _btnExportPng;
+    private readonly ModernButton _btnNetworkStats;
     private readonly ModernButton _btnLeave;
+    private NetworkStatsForm? _statsForm;
 
     // Sidebar thông tin phòng & thao tác thành viên
     private readonly Label _lblRoomName;
@@ -172,6 +174,7 @@ public sealed class MainForm : Form
         _btnLoadWbd = MakeTopButton("Mở .wbd", UiIcon.FolderOpen, 96);
         _btnRaiseHand = MakeTopButton("Giơ tay xin vẽ", UiIcon.Hand, 134);
         _btnExportPng = MakeTopButton("Xuất PNG", UiIcon.ImageExport, 100);
+        _btnNetworkStats = MakeTopButton("Mạng", UiIcon.Network, 80);
         _btnLeave = MakeTopButton("Rời phòng", UiIcon.Logout, 104);
         _btnLeave.IsDanger = true;
 
@@ -181,6 +184,7 @@ public sealed class MainForm : Form
         _toolTip.SetToolTip(_btnLoadWbd, "Mở tệp .wbd và đồng bộ nội dung lên cả phòng");
         _toolTip.SetToolTip(_btnRaiseHand, "Gửi tín hiệu giơ tay xin giáo viên cấp quyền vẽ");
         _toolTip.SetToolTip(_btnExportPng, "Xuất nội dung bảng hiện tại thành ảnh PNG (1920x1080)");
+        _toolTip.SetToolTip(_btnNetworkStats, "Mở bảng giám sát gói tin TCP/UDP và hiệu quả nén tọa độ trực tiếp");
         _toolTip.SetToolTip(_btnLeave, "Rời phòng học hiện tại");
 
         _btnLockBoard.Click += async (_, _) =>
@@ -200,6 +204,7 @@ public sealed class MainForm : Form
         _btnRaiseHand.Click += async (_, _) =>
             await _network.SendRaiseHandAsync(!_boardState.IsHandRaised);
         _btnExportPng.Click += OnExportPngClick;
+        _btnNetworkStats.Click += OnNetworkStatsClick;
         _btnLeave.Click += (_, _) =>
         {
             _leavingCleanly = true;
@@ -209,7 +214,7 @@ public sealed class MainForm : Form
         topFlow.Controls.AddRange(new Control[]
         {
             _btnLockBoard, _btnClearBoard, _btnSaveWbd, _btnLoadWbd,
-            _btnRaiseHand, _btnExportPng, _btnLeave
+            _btnRaiseHand, _btnExportPng, _btnNetworkStats, _btnLeave
         });
         topBar.Controls.Add(topFlow);
 
@@ -701,6 +706,19 @@ public sealed class MainForm : Form
         _ = _network.SendRedoAsync(strokeId);
     }
 
+    private void OnNetworkStatsClick(object? sender, EventArgs e)
+    {
+        if (_statsForm == null || _statsForm.IsDisposed)
+        {
+            _statsForm = new NetworkStatsForm(_network, () => _canvas.CurrentFps);
+            _statsForm.Show(this);
+        }
+        else
+        {
+            _statsForm.BringToFront();
+        }
+    }
+
     private void OnSaveWbdClick(object? sender, EventArgs e)
     {
         using var dlg = new SaveFileDialog
@@ -892,6 +910,8 @@ public sealed class MainForm : Form
         _uiTimer.Stop();
         _uiTimer.Dispose();
         _toolTip.Dispose();
+        if (_statsForm != null && !_statsForm.IsDisposed)
+            _statsForm.Close();
 
         try
         {
