@@ -68,7 +68,8 @@ public enum UiIcon
     Shield,
     Kick,
     Network,
-    Search
+    Search,
+    Send
 }
 
 /// <summary>
@@ -278,6 +279,17 @@ public static class ModernIconDrawer
             case UiIcon.Search:
                 g.DrawEllipse(pen, x + w * 0.14f, y + h * 0.14f, w * 0.52f, h * 0.52f);
                 g.DrawLine(pen, x + w * 0.58f, y + h * 0.58f, x + w * 0.86f, y + h * 0.86f);
+                break;
+
+            case UiIcon.Send:
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(x + w * 0.14f, y + h * 0.46f),
+                    new PointF(x + w * 0.86f, y + h * 0.16f),
+                    new PointF(x + w * 0.60f, y + h * 0.86f),
+                    new PointF(x + w * 0.44f, y + h * 0.56f)
+                });
+                g.DrawLine(pen, x + w * 0.44f, y + h * 0.56f, x + w * 0.86f, y + h * 0.16f);
                 break;
         }
     }
@@ -611,8 +623,15 @@ public sealed class ModernTextBox : UserControl
         _inner.GotFocus += (_, _) => { _focused = true; Invalidate(); };
         _inner.LostFocus += (_, _) => { _focused = false; Invalidate(); };
         _inner.TextChanged += (_, e) => OnTextChanged(e);
+        _inner.KeyDown += (_, e) => InputKeyDown?.Invoke(this, e);
         Controls.Add(_inner);
     }
+
+    public event KeyEventHandler? InputKeyDown;
+
+    public bool IsInputFocused => _inner.Focused;
+
+    public void FocusInput() => _inner.Focus();
 
     [AllowNull]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]

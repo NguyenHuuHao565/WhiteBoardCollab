@@ -13,6 +13,7 @@ public sealed class Room
     private readonly Lock _strokesLock = new();
     private readonly List<Stroke> _strokes = new();
     private readonly Dictionary<uint, Stroke> _strokeIndex = new();
+    private readonly List<ChatMessageDto> _chatMessages = new();
     private uint _nextSequence;
 
     public Room(string roomCode, string roomName, ushort hostId, byte maxMembers = ProtocolConstants.MaxMembersDefault)
@@ -119,6 +120,7 @@ public sealed class Room
     public RoomStateDto BuildSnapshotDto()
     {
         List<Stroke> strokeCopies;
+        List<ChatMessageDto> chatCopies;
         uint seq;
 
         lock (_strokesLock)
@@ -141,6 +143,7 @@ public sealed class Room
                     Points = new List<StrokePoint>(s.Points)
                 });
             }
+            chatCopies = new List<ChatMessageDto>(_chatMessages);
         }
 
         var memberInfos = Members.Values
@@ -158,8 +161,19 @@ public sealed class Room
             IsDrawingLocked = IsDrawingLocked,
             NextSequence = seq,
             Members = memberInfos,
-            Strokes = strokeCopies
+            Strokes = strokeCopies,
+            ChatMessages = chatCopies
         };
+    }
+
+    public void AddChatMessage(ChatMessageDto msg)
+    {
+        lock (_strokesLock)
+        {
+            _chatMessages.Add(msg);
+            if (_chatMessages.Count > 100)
+                _chatMessages.RemoveAt(0);
+        }
     }
 
     public void SetRoomLock(bool locked)

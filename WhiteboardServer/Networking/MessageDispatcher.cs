@@ -76,6 +76,9 @@ public sealed class MessageDispatcher
                 case MessageType.Kick:
                     HandleKick(session, payload);
                     break;
+                case MessageType.ChatMessage:
+                    HandleChatMessage(session, payload);
+                    break;
                 case MessageType.Ping:
                     var ping = PacketSerializer.DeserializePingPong(payload);
                     session.TryEnqueueTcp(PacketFraming.BuildPacket(
@@ -331,6 +334,40 @@ public sealed class MessageDispatcher
         byte[] packet = PacketFraming.BuildPacket(
             MessageType.RaiseHand, PacketFlags.None, session.ClientId, 0,
             PacketSerializer.SerializeRaiseHand(sanitized));
+        _broadcaster.BroadcastTcp(room, packet);
+    }
+
+    private void HandleChatMessage(ClientSession session, byte[] payload)
+    {
+        Room? room = session.CurrentRoom;
+        if (room == null)
+        {
+            SendError(session, ErrorCode.NotInRoom, "Bạn chưa tham gia phòng nào.");
+            return;
+        }
+
+        var incoming = PacketSerializer.DeserializeChatMessage(payload);
+        string content = (incoming.Content ?? string.Empty).Trim();
+        if (content.Length == 0)
+            return;
+
+        if (content.Length > 500)
+            content = content[..500];
+
+        Role effectiveRole = room.HostId == session.ClientId ? Role.Teacher : session.Role;
+        var authoritativeMsg = new ChatMessageDto(
+            session.ClientId,
+            session.DisplayName,
+            effectiveRole,
+            session.CursorColor,
+            content,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        room.AddChatMessage(authoritativeMsg);
+
+        byte[] packet = PacketFraming.BuildPacket(
+            MessageType.ChatMessage, PacketFlags.None, session.ClientId, 0,
+            PacketSerializer.SerializeChatMessage(authoritativeMsg));
         _broadcaster.BroadcastTcp(room, packet);
     }
 

@@ -16,6 +16,7 @@ public sealed record ClearBoardEvent() : NetworkEvent;
 public sealed record CursorEvent(ushort SenderClientId, CursorPayload Payload) : NetworkEvent;
 public sealed record SetPermissionEvent(SetPermissionPayload Payload) : NetworkEvent;
 public sealed record RaiseHandEvent(RaiseHandPayload Payload) : NetworkEvent;
+public sealed record ChatMessageEvent(ChatMessageDto Message) : NetworkEvent;
 public sealed record KickedEvent(string Reason) : NetworkEvent;
 public sealed record ErrorEvent(ErrorCode Code, string Message) : NetworkEvent;
 public sealed record DisconnectedEvent(string Reason) : NetworkEvent;

@@ -28,6 +28,7 @@ public enum MessageType : byte
     SetPermission = 0x30,
     RaiseHand = 0x31,
     Kick = 0x32,
+    ChatMessage = 0x33,
 
     Ping = 0x40,
     Pong = 0x41,

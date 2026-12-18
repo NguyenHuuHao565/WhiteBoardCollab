@@ -98,6 +98,11 @@ public class PacketSerializerAndWbdTests
                     Width = 5,
                     Points = new List<StrokePoint> { new(50, 50), new(60, 65), new(72, 70) }
                 }
+            },
+            ChatMessages = new List<ChatMessageDto>
+            {
+                new(1, "Thầy Hưng", Role.Teacher, unchecked((int)0xFF4F46E5), "Chào cả lớp!", 1700000001000L),
+                new(2, "Bạn Hảo", Role.Student, unchecked((int)0xFF16A34A), "Em chào thầy ạ", 1700000002000L)
             }
         };
 
@@ -113,6 +118,17 @@ public class PacketSerializerAndWbdTests
         Assert.True(decoded.Members[1].IsHandRaised);
         Assert.Single(decoded.Strokes);
         Assert.Equal(dto.Strokes[0].Points, decoded.Strokes[0].Points);
+        Assert.Equal(2, decoded.ChatMessages.Count);
+        Assert.Equal("Chào cả lớp!", decoded.ChatMessages[0].Content);
+        Assert.Equal(Role.Student, decoded.ChatMessages[1].SenderRole);
+    }
+
+    [Fact]
+    public void ChatMessage_RoundTrip()
+    {
+        var msg = new ChatMessageDto(5, "Nguyễn Hữu Hảo", Role.Student, unchecked((int)0xFFE11D48), "Thầy ơi cho em xin quyền vẽ ạ!", 1700000123456L);
+        var decoded = PacketSerializer.DeserializeChatMessage(PacketSerializer.SerializeChatMessage(msg));
+        Assert.Equal(msg, decoded);
     }
 
     [Fact]

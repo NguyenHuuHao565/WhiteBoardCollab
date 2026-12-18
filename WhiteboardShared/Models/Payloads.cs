@@ -34,3 +34,11 @@ public sealed record KickPayload(ushort TargetClientId, string Reason);
 public sealed record PingPongPayload(long TimestampUtcMs);
 
 public sealed record ErrorPayload(ErrorCode Code, string Message);
+
+public sealed record ChatMessageDto(
+    ushort SenderId,
+    string SenderName,
+    Role SenderRole,
+    int SenderColor,
+    string Content,
+    long TimestampUtcMs);

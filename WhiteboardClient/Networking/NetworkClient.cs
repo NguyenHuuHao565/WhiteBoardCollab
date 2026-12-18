@@ -252,6 +252,10 @@ public sealed class NetworkClient : IAsyncDisposable
                 Events.Enqueue(new RaiseHandEvent(PacketSerializer.DeserializeRaiseHand(payload)));
                 break;
 
+            case MessageType.ChatMessage:
+                Events.Enqueue(new ChatMessageEvent(PacketSerializer.DeserializeChatMessage(payload)));
+                break;
+
             case MessageType.Kick:
                 var kick = PacketSerializer.DeserializeKick(payload);
                 Events.Enqueue(new KickedEvent(string.IsNullOrWhiteSpace(kick.Reason) ? "Bạn đã được giáo viên mời rời phòng." : kick.Reason));
@@ -385,6 +389,13 @@ public sealed class NetworkClient : IAsyncDisposable
     public Task SendKickAsync(ushort targetClientId, string reason = "")
         => SendTcpMessageAsync(MessageType.Kick, PacketFlags.None,
             PacketSerializer.SerializeKick(new KickPayload(targetClientId, reason)));
+
+    public Task SendChatMessageAsync(string content)
+    {
+        var dto = new ChatMessageDto(ClientId, DisplayName, Role, CursorColor, content, 0);
+        return SendTcpMessageAsync(MessageType.ChatMessage, PacketFlags.None,
+            PacketSerializer.SerializeChatMessage(dto));
+    }
 
     public Task SendPointsLiveUdpAsync(
         uint strokeId,

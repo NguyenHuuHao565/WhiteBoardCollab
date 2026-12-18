@@ -111,6 +111,10 @@ public static class PacketSerializer
             bw.Write(dto.Strokes.Count);
             foreach (var s in dto.Strokes)
                 WriteStrokeBody(bw, s);
+
+            bw.Write(dto.ChatMessages.Count);
+            foreach (var chat in dto.ChatMessages)
+                WriteChatMessage(bw, chat);
         }
 
         byte[] raw = ms.ToArray();
@@ -148,6 +152,14 @@ public static class PacketSerializer
         dto.Strokes = new List<Stroke>(strokeCount);
         for (int i = 0; i < strokeCount; i++)
             dto.Strokes.Add(ReadStrokeBody(br));
+
+        if (ms.Position < ms.Length)
+        {
+            int chatCount = br.ReadInt32();
+            dto.ChatMessages = new List<ChatMessageDto>(chatCount);
+            for (int i = 0; i < chatCount; i++)
+                dto.ChatMessages.Add(ReadChatMessage(br));
+        }
 
         return dto;
     }
@@ -336,6 +348,39 @@ public static class PacketSerializer
         using var br = new BinaryReader(ms, Encoding.UTF8);
         return new ErrorPayload((ErrorCode)br.ReadUInt16(), br.ReadString());
     }
+
+    public static byte[] SerializeChatMessage(ChatMessageDto msg)
+    {
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+        WriteChatMessage(bw, msg);
+        return ms.ToArray();
+    }
+
+    public static ChatMessageDto DeserializeChatMessage(ReadOnlySpan<byte> data)
+    {
+        using var ms = new MemoryStream(data.ToArray());
+        using var br = new BinaryReader(ms, Encoding.UTF8);
+        return ReadChatMessage(br);
+    }
+
+    public static void WriteChatMessage(BinaryWriter bw, ChatMessageDto msg)
+    {
+        bw.Write(msg.SenderId);
+        bw.Write(msg.SenderName);
+        bw.Write((byte)msg.SenderRole);
+        bw.Write(msg.SenderColor);
+        bw.Write(msg.Content);
+        bw.Write(msg.TimestampUtcMs);
+    }
+
+    public static ChatMessageDto ReadChatMessage(BinaryReader br) => new(
+        br.ReadUInt16(),
+        br.ReadString(),
+        (Role)br.ReadByte(),
+        br.ReadInt32(),
+        br.ReadString(),
+        br.ReadInt64());
 
     public static void WriteParticipantInfo(BinaryWriter bw, ParticipantInfo info)
     {

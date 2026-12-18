@@ -52,6 +52,7 @@ public sealed class MainForm : Form
     private readonly Panel _teacherMemberActions;
     private readonly ModernButton _btnToggleMemberDraw;
     private readonly ModernButton _btnKickMember;
+    private readonly ChatPanel _chatPanel;
 
     // Thanh trạng thái hiện đại ở đáy
     private readonly Label _lblConn;
@@ -278,11 +279,11 @@ public sealed class MainForm : Form
         leftFlow.Controls.Add(_btnRedo);
         leftBar.Controls.Add(leftFlow);
 
-        // 3. Thanh bên phải: Thẻ phòng bo góc + Danh sách thành viên dạng card
+        // 3. Thanh bên phải: Thẻ phòng bo góc + Danh sách thành viên + Khung chat
         var sidebar = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 280,
+            Width = 300,
             BackColor = ModernTheme.Surface,
             Padding = new Padding(12)
         };
@@ -360,23 +361,23 @@ public sealed class MainForm : Form
         _lblMemberCount = new Label
         {
             Dock = DockStyle.Top,
-            Height = 34,
+            Height = 30,
             TextAlign = ContentAlignment.BottomLeft,
             Text = $"Thành viên ({initialRoomState.Members.Count})",
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
             ForeColor = ModernTheme.TextSecondary,
-            Padding = new Padding(2, 0, 0, 6)
+            Padding = new Padding(2, 0, 0, 4)
         };
 
         _teacherMemberActions = new Panel
         {
-            Dock = DockStyle.Bottom,
-            Height = 44,
-            Padding = new Padding(0, 8, 0, 0)
+            Dock = DockStyle.Top,
+            Height = 40,
+            Padding = new Padding(0, 6, 0, 2)
         };
-        _btnToggleMemberDraw = MakeTopButton("Cấp/Thu quyền", UiIcon.Shield, 134);
+        _btnToggleMemberDraw = MakeTopButton("Cấp/Thu quyền", UiIcon.Shield, 146);
         _btnToggleMemberDraw.Dock = DockStyle.Left;
-        _btnKickMember = MakeTopButton("Mời rời", UiIcon.Kick, 114);
+        _btnKickMember = MakeTopButton("Mời rời", UiIcon.Kick, 122);
         _btnKickMember.Dock = DockStyle.Right;
         _btnKickMember.IsDanger = true;
         _toolTip.SetToolTip(_btnToggleMemberDraw, "Cấp hoặc thu hồi quyền vẽ cho học sinh đang chọn");
@@ -397,7 +398,7 @@ public sealed class MainForm : Form
         _teacherMemberActions.Controls.Add(_btnToggleMemberDraw);
         _teacherMemberActions.Controls.Add(_btnKickMember);
 
-        _memberList = new MemberListPanel { Dock = DockStyle.Fill };
+        _memberList = new MemberListPanel { Dock = DockStyle.Top, Height = 168 };
         _memberList.MemberActionRequested += async (targetId, action) =>
         {
             switch (action)
@@ -414,8 +415,14 @@ public sealed class MainForm : Form
             }
         };
 
-        sidebar.Controls.Add(_memberList);
+        _chatPanel = new ChatPanel { Dock = DockStyle.Fill };
+        _toolTip.SetToolTip(_chatPanel, "Gửi tin nhắn trao đổi với giáo viên và các thành viên trong phòng");
+        _chatPanel.MessageSubmitted += async text => await _network.SendChatMessageAsync(text);
+        _chatPanel.LoadHistory(initialRoomState.ChatMessages, _boardState.MyClientId);
+
+        sidebar.Controls.Add(_chatPanel);
         sidebar.Controls.Add(_teacherMemberActions);
+        sidebar.Controls.Add(_memberList);
         sidebar.Controls.Add(_lblMemberCount);
         sidebar.Controls.Add(roomCard);
 
@@ -527,6 +534,7 @@ public sealed class MainForm : Form
                     _boardState.MyClientId = _network.ClientId;
                     _boardState.ApplyRoomState(rse.State);
                     _canvas.RebuildCommittedBitmap();
+                    _chatPanel.LoadHistory(rse.State.ChatMessages, _boardState.MyClientId);
                     RefreshAllUi();
                     if (_isReconnecting)
                     {
@@ -539,11 +547,16 @@ public sealed class MainForm : Form
                 case MemberJoinedEvent mje:
                     _boardState.ApplyMemberJoined(mje.Member);
                     RefreshMembersUi();
+                    _chatPanel.AppendSystemNotice($"{mje.Member.DisplayName} đã vào phòng.");
                     break;
 
                 case MemberLeftEvent mle:
+                    string leftName = _boardState.Members.TryGetValue(mle.ClientId, out var lm)
+                        ? lm.DisplayName
+                        : $"#{mle.ClientId}";
                     _boardState.ApplyMemberLeft(mle.ClientId);
                     RefreshMembersUi();
+                    _chatPanel.AppendSystemNotice($"{leftName} đã rời phòng.");
                     needRepaint = true;
                     break;
 
@@ -592,6 +605,12 @@ public sealed class MainForm : Form
                     _boardState.ApplyRaiseHand(rhe.Payload);
                     RefreshMembersUi();
                     RefreshPermissionUi();
+                    if (rhe.Payload.IsRaised && _boardState.Members.TryGetValue(rhe.Payload.ClientId, out var handMember))
+                        _chatPanel.AppendSystemNotice($"{handMember.DisplayName} đang giơ tay xin vẽ.");
+                    break;
+
+                case ChatMessageEvent cme:
+                    _chatPanel.AppendMessage(cme.Message);
                     break;
 
                 case KickedEvent ke:
@@ -775,6 +794,11 @@ public sealed class MainForm : Form
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+
+        // Không bắt phím tắt vẽ/Ctrl+Z khi người dùng đang gõ trong ô chat
+        if (_chatPanel.HasInputFocus || ActiveControl is TextBoxBase)
+            return;
+
         if (e.Control && e.KeyCode == Keys.Z) { PerformUndo(); e.Handled = true; }
         else if (e.Control && e.KeyCode == Keys.Y) { PerformRedo(); e.Handled = true; }
         else if (e.Control && e.KeyCode == Keys.S)

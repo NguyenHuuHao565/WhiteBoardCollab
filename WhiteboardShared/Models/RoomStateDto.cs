@@ -14,4 +14,5 @@ public sealed class RoomStateDto
     public uint NextSequence { get; set; }
     public List<ParticipantInfo> Members { get; set; } = new();
     public List<Stroke> Strokes { get; set; } = new();
+    public List<ChatMessageDto> ChatMessages { get; set; } = new();
 }
