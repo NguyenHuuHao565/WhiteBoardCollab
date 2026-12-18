@@ -195,6 +195,7 @@ public sealed class WhiteboardCanvas : Panel
         if (_displayGraphics == null || _displayBitmap == null) return;
         _displayGraphics.ResetTransform();
         _displayGraphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        _displayGraphics.PixelOffsetMode = PixelOffsetMode.Half;
         _displayGraphics.DrawImage(_committedBitmap, new Rectangle(0, 0, _displayBitmap.Width, _displayBitmap.Height));
     }
 
@@ -245,7 +246,7 @@ public sealed class WhiteboardCanvas : Panel
             if (p.Y > maxY) maxY = p.Y;
         }
 
-        int pad = Math.Max(20, strokeWidth + 16);
+        int pad = Math.Max(24, strokeWidth + 20);
         return LogicalToScreenRect(minX - pad, minY - pad, (maxX - minX) + pad * 2, (maxY - minY) + pad * 2);
     }
 
@@ -343,7 +344,7 @@ public sealed class WhiteboardCanvas : Panel
         StrokePointAdded?.Invoke(_activeLocalStroke, pt);
 
         int count = _activeLocalStroke.Points.Count;
-        int segStart = Math.Max(0, count - 4);
+        int segStart = Math.Max(0, count - 6);
         Invalidate(ComputeBoundsScreenRect(_activeLocalStroke.Points, segStart, count - segStart, _activeLocalStroke.Width));
         InvalidateHoverRing(pt);
     }
@@ -422,20 +423,10 @@ public sealed class WhiteboardCanvas : Panel
                 g.FillRectangle(shadowNear, _viewportIntRect.X + 2, _viewportIntRect.Y + 3, _viewportIntRect.Width, _viewportIntRect.Height);
         }
 
-        // Blit 1:1 đúng phần vùng bẩn của _displayBitmap (không phải scale lại toàn ảnh 1920x1080)
+        // Blit 1:1 không co giãn (DrawImageUnscaled) để không lệch nửa pixel ở viền vùng bẩn
         if (_displayBitmap != null)
         {
-            Rectangle dest = Rectangle.Intersect(e.ClipRectangle, _viewportIntRect);
-            if (!dest.IsEmpty)
-            {
-                Rectangle src = new(
-                    dest.X - _viewportIntRect.X,
-                    dest.Y - _viewportIntRect.Y,
-                    dest.Width,
-                    dest.Height);
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImage(_displayBitmap, dest, src, GraphicsUnit.Pixel);
-            }
+            g.DrawImageUnscaled(_displayBitmap, _viewportIntRect.X, _viewportIntRect.Y);
         }
 
         if (!_viewportIntRect.Contains(e.ClipRectangle))
